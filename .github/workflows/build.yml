@@ -1,0 +1,44 @@
+name: Build Windows
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Publish
+        shell: pwsh
+        run: |
+          dotnet publish AnimodWin/AnimodWin.csproj -c Release -r win-x64 --self-contained true -o out/animod
+
+      - name: Bundle mpv
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $headers = @{ 'User-Agent' = 'ci'; 'Authorization' = "Bearer $env:GH_TOKEN" }
+          $rel = Invoke-RestMethod https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest -Headers $headers
+          $asset = $rel.assets | Where-Object { $_.name -match '^mpv-x86_64-\d' -and $_.name -like '*.7z' } | Select-Object -First 1
+          if (-not $asset) { throw 'mpv asset not found' }
+          Invoke-WebRequest $asset.browser_download_url -OutFile mpv.7z
+          7z x mpv.7z -ompv_tmp -y | Out-Null
+          New-Item out/animod/mpv -ItemType Directory -Force | Out-Null
+          Copy-Item mpv_tmp/* out/animod/mpv -Recurse -Force
+          if (-not (Test-Path out/animod/mpv/mpv.exe)) { throw 'mpv.exe missing after extraction' }
+
+      - name: Zip
+        shell: pwsh
+        run: Compress-Archive -Path out/animod -DestinationPath animod-windows.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: animod-windows
+          path: animod-windows.zip
